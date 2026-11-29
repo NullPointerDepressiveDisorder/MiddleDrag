@@ -56,13 +56,19 @@ public final class MultitouchManager: @unchecked Sendable {
             // macOS emits scroll-wheel events during three-finger movement, which apps like
             // Fusion (scroll = zoom) turn into zoom on top of our middle-drag pan.
             if oldValue != isActivelyDragging {
+                // Each drag start/end bumps the generation, so a grace-period timer from an
+                // earlier drag can't disable the tap during a later drag's grace period.
+                zoomTapGeneration &+= 1
+                let generation = zoomTapGeneration
                 if let tap = zoomEventTap {
                     if isActivelyDragging {
                         CGEvent.tapEnable(tap: tap, enable: true)
                     } else {
                         // Keep blocking briefly so trailing momentum scroll can't zoom
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                            guard let self, !self.isActivelyDragging, let tap = self.zoomEventTap else { return }
+                            guard let self, generation == self.zoomTapGeneration,
+                                !self.isActivelyDragging, let tap = self.zoomEventTap
+                            else { return }
                             CGEvent.tapEnable(tap: tap, enable: false)
                         }
                     }
@@ -76,6 +82,8 @@ public final class MultitouchManager: @unchecked Sendable {
     // Mission Control / system gestures.
     private var zoomEventTap: CFMachPort?
     private var zoomRunLoopSource: CFRunLoopSource?
+    // Incremented on every drag start/end; invalidates stale grace-period disable timers
+    private var zoomTapGeneration: UInt64 = 0
 
     // Timestamp when gesture ended (for delayed event suppression)
     private var gestureEndTime: Double = 0
@@ -742,8 +750,17 @@ public final class MultitouchManager: @unchecked Sendable {
                     }
                     let manager = unsafe Unmanaged<MultitouchManager>.fromOpaque(refcon)
                         .takeUnretainedValue()
-                    // Timeout/user-input disables: leave it off; didSet re-enables on next drag
+                    // macOS disabled the tap (slow callback or user input). If we're still
+                    // dragging or inside the momentum grace period, turn it straight back on,
+                    // otherwise scroll leaks through for the rest of the drag.
                     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                        let inGrace = manager.lastGestureWasActive
+                            && CACurrentMediaTime() - manager.gestureEndTime < 0.4
+                        if manager.isEnabled, manager.isActivelyDragging || inGrace,
+                            let tap = manager.zoomEventTap
+                        {
+                            CGEvent.tapEnable(tap: tap, enable: true)
+                        }
                         return unsafe Unmanaged.passUnretained(event)
                     }
                     // Never interfere once MiddleDrag is disabled
