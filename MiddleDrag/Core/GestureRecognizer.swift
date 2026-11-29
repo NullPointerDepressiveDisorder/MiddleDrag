@@ -13,6 +13,16 @@ class GestureRecognizer {
     /// Current gesture state
     private(set) var state: GestureState = .idle
 
+    // Filtered finger count (after state, exclusion-zone and contact-size filtering),
+    // readable from other threads (e.g. the scroll event tap callback on main).
+    private let validFingerCountLock = NSLock()
+    private var _validFingerCount: Int = 0
+    var validFingerCount: Int {
+        validFingerCountLock.lock()
+        defer { validFingerCountLock.unlock() }
+        return _validFingerCount
+    }
+
     /// Delegate for gesture events
     weak var delegate: GestureRecognizerDelegate?
 
@@ -98,6 +108,9 @@ class GestureRecognizer {
         }
 
         let fingerCount = validFingers.count
+        validFingerCountLock.lock()
+        _validFingerCount = fingerCount
+        validFingerCountLock.unlock()
 
         // ALWAYS cancel on 4+ fingers regardless of configuration
         // This ensures Mission Control and other system gestures always work
@@ -147,6 +160,9 @@ class GestureRecognizer {
     /// Reset gesture recognition state
     func reset() {
         state = .idle
+        validFingerCountLock.lock()
+        _validFingerCount = 0
+        validFingerCountLock.unlock()
         lastFingerPositions = []
         gestureStartPosition = nil
         lastCentroid = nil
