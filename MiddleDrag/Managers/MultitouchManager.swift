@@ -767,11 +767,12 @@ public final class MultitouchManager: @unchecked Sendable {
                     guard manager.isEnabled else {
                         return unsafe Unmanaged.passUnretained(event)
                     }
-                    // 4+ fingers = system gesture (Mission Control, App Exposé, Spaces).
-                    // currentFingerCount is updated synchronously on the touch thread, so this
-                    // protects the gesture even before the async drag-cancel clears
-                    // isActivelyDragging on main.
-                    if manager.currentFingerCount >= 4 {
+                    // 4+ real fingers = system gesture (Mission Control, App Exposé, Spaces).
+                    // Uses the recognizer's filtered count (palm/thumb/lingering touches excluded),
+                    // so a resting palm during a 3-finger drag doesn't let scroll leak through.
+                    // It's updated synchronously on the touch thread, so it also covers the
+                    // window before the async drag-cancel clears isActivelyDragging on main.
+                    if manager.gestureRecognizer.validFingerCount >= 4 {
                         return unsafe Unmanaged.passUnretained(event)
                     }
                     // Also catch trailing (momentum) scroll right after a drag ends
